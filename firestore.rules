@@ -1,0 +1,61 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ============================================================
+    // دوال مساعدة — Boundary Graph (HRM-MAC-03)
+    // ============================================================
+
+    function isOrchestrator(holonId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/holons/$(holonId))
+        && get(/databases/$(database)/documents/holons/$(holonId)).data.orchestratorId == request.auth.uid;
+    }
+
+    function isAuthorizedAgent(holonId) {
+      return request.auth != null
+        && request.auth.token.role == 'ai_agent'
+        && request.auth.token.scopedHolonId == holonId;
+    }
+
+    function isMember(holonId) {
+      return request.auth != null
+        && (
+          exists(/databases/$(database)/documents/holons/$(holonId)/members/$(request.auth.uid))
+          || (request.auth.token.holonAccess != null
+              && request.auth.token.holonAccess[holonId] == true)
+          || isOrchestrator(holonId)
+          || isAuthorizedAgent(holonId)
+        );
+    }
+
+    match /holons/{holonId} {
+      allow read: if isMember(holonId);
+      allow write: if isOrchestrator(holonId);
+
+      match /scene/{document=**} {
+        allow read, write: if isOrchestrator(holonId) || isAuthorizedAgent(holonId);
+      }
+
+      match /events/{eventId} {
+        allow read: if isOrchestrator(holonId) || isAuthorizedAgent(holonId);
+        allow create: if isOrchestrator(holonId) || isAuthorizedAgent(holonId);
+        allow update, delete: if false;
+      }
+
+      match /projections/{projectionId} {
+        allow read: if isMember(holonId);
+        allow write: if isOrchestrator(holonId);
+      }
+
+      match /members/{memberId} {
+        allow read: if isMember(holonId);
+        allow write: if isOrchestrator(holonId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
